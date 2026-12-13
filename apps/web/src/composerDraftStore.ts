@@ -52,7 +52,6 @@ import { DeepMutable } from "effect/Types";
 import {
   createModelSelection,
   draftModelPickMatchesThread,
-  modelSelectionForReuse,
   normalizeCustomModelSlug,
   normalizeModelSlug,
 } from "@t3tools/shared/model";
@@ -102,10 +101,7 @@ import {
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
-import {
-  draftModelSelectionApplies,
-  hasExplicitComposerModelSelection,
-} from "./lib/chatThreadActions";
+import { draftModelSelectionApplies } from "./lib/chatThreadActions";
 import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
 import { getDefaultServerModel } from "./providerModels";
 import {
@@ -847,17 +843,12 @@ function selectionsByInstance(
 
 function modelSelectionByProviderToOptions(
   map: Partial<Record<string, ModelSelection>> | null | undefined,
-  activeProvider?: ProviderInstanceId | null,
 ): ProviderOptionSelectionsByProvider | null {
   if (!map) return null;
   const result: ProviderOptionSelectionsByProvider = {};
   for (const [provider, selection] of Object.entries(map)) {
-    const options =
-      activeProvider && provider !== activeProvider
-        ? modelSelectionForReuse(selection ?? null)?.options
-        : selection?.options;
-    if (options?.length) {
-      result[provider] = options;
+    if (selection?.options && selection.options.length > 0) {
+      result[provider] = selection.options;
     }
   }
   return Object.keys(result).length > 0 ? result : null;
@@ -1416,29 +1407,23 @@ export function deriveEffectiveComposerModelState(input: {
   // An existing thread's options, even none, outrank the project's. Next to draft options, they
   // fill in only for the model they were stored with. Each source keeps its selections so a
   // fallback instance can check which model its options belong to.
-  const optionsFrom = (
-    optionSelections: Partial<Record<string, ModelSelection>> | null,
-    activeProvider?: ProviderInstanceId | null,
-  ) =>
+  const optionsFrom = (optionSelections: Partial<Record<string, ModelSelection>> | null) =>
     withFallbackInstanceOptions({
       ...input,
-      modelOptions: modelSelectionByProviderToOptions(optionSelections, activeProvider),
+      modelOptions: modelSelectionByProviderToOptions(optionSelections),
       optionSelections,
       selectedModel,
     });
-  const draftOptions = optionsFrom(draft?.modelSelectionByProvider ?? null, draft?.activeProvider);
+  const draftOptions = optionsFrom(draft?.modelSelectionByProvider ?? null);
   const storedIsShownModel =
     baseSelection != null &&
     isSameModel(input, baseSelection, {
       instanceId: input.selectedInstanceId ?? baseSelection.instanceId,
       model: selectedModel,
     });
-  const fallbackSelection = hasExplicitComposerModelSelection(draft)
-    ? modelSelectionForReuse(baseSelection ?? null)
-    : baseSelection;
   const storedOptions = optionsFrom(
     !draftPicksOtherModel && (draftOptions === null || storedIsShownModel)
-      ? selectionsByInstance(fallbackSelection)
+      ? selectionsByInstance(baseSelection)
       : null,
   );
 
@@ -3422,11 +3407,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const stickyActiveProvider = state.stickyActiveProvider;
             const existing = state.draftsByThreadKey[threadKey];
             const base = existing ?? createEmptyThreadDraft();
-            const nextMap: typeof stickyMap = {};
-            for (const selection of Object.values(stickyMap)) {
-              const next = modelSelectionForReuse(selection ?? null);
-              if (next) nextMap[next.instanceId] = next;
-            }
+            const nextMap = compactModelSelectionByProvider(stickyMap);
             if (
               Equal.equals(base.modelSelectionByProvider, nextMap) &&
               base.activeProvider === stickyActiveProvider &&
